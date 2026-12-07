@@ -126,6 +126,9 @@ class ContractTransactionManagerTest : public Test {
     response.ParseFromString(*ret);
 
     if (response.ret() == 0) {
+      if (response.res().empty()) {
+        return uint256_t(0);
+      }
       return eevm::to_uint256(response.res());
     } else {
       return absl::InternalError("DeployFail.");
@@ -151,6 +154,27 @@ class ContractTransactionManagerTest : public Test {
     } else {
       return absl::InternalError("DeployFail.");
     }
+  }
+
+  absl::StatusOr<std::string> TransferRoK(const std::string& from_address,
+                                          const std::string& to_address,
+                                          const std::string& amount_hex) {
+    Request request;
+    Response response;
+
+    request.set_from_account(from_address);
+    request.set_to_account(to_address);
+    request.set_amount(amount_hex);
+    request.set_cmd(Request::TRANSFER_ROK);
+
+    std::unique_ptr<std::string> ret = executor_.ExecuteData(ToString(request));
+    EXPECT_TRUE(ret != nullptr);
+
+    response.ParseFromString(*ret);
+    if (response.ret() == 0) {
+      return response.res();
+    }
+    return absl::InternalError("TransferRoK fail.");
   }
 
  protected:
@@ -416,6 +440,95 @@ TEST_F(ContractTransactionManagerTest, GetFromKV) {
       EXPECT_EQ(*result, 1000);
     }
   }
+}
+
+TEST_F(ContractTransactionManagerTest, TransferRoKHappyPath) {
+  Account from = CreateAccount();
+  Account to = CreateAccount();
+  EXPECT_FALSE(from.address().empty());
+  EXPECT_FALSE(to.address().empty());
+
+  EXPECT_TRUE(SetBalance(from.address(), "0x3e8").ok());  // 1000
+  EXPECT_TRUE(SetBalance(to.address(), "0x0").ok());
+
+  auto bal_from = GetBalance(from.address());
+  ASSERT_TRUE(bal_from.ok());
+  EXPECT_EQ(*bal_from, 1000);
+
+  auto xfer = TransferRoK(from.address(), to.address(), "0x190");  // 400
+  EXPECT_TRUE(xfer.ok());
+  EXPECT_EQ(*xfer, "1");
+
+  bal_from = GetBalance(from.address());
+  auto bal_to = GetBalance(to.address());
+  ASSERT_TRUE(bal_from.ok());
+  ASSERT_TRUE(bal_to.ok());
+  EXPECT_EQ(*bal_from, 600);
+  EXPECT_EQ(*bal_to, 400);
+}
+
+TEST_F(ContractTransactionManagerTest, TransferRoKInsufficientFunds) {
+  Account from = CreateAccount();
+  Account to = CreateAccount();
+  EXPECT_TRUE(SetBalance(from.address(), "0x64").ok());  // 100
+
+  auto xfer = TransferRoK(from.address(), to.address(), "0x65");  // 101
+  EXPECT_FALSE(xfer.ok());
+
+  auto bal_from = GetBalance(from.address());
+  ASSERT_TRUE(bal_from.ok());
+  EXPECT_EQ(*bal_from, 100);
+}
+
+TEST_F(ContractTransactionManagerTest, TransferRoKZeroAmount) {
+  Account from = CreateAccount();
+  Account to = CreateAccount();
+  EXPECT_TRUE(SetBalance(from.address(), "0x64").ok());
+
+  auto xfer = TransferRoK(from.address(), to.address(), "0x0");
+  EXPECT_FALSE(xfer.ok());
+}
+
+TEST_F(ContractTransactionManagerTest, TransferRoKMissingAccount) {
+  Account from = CreateAccount();
+  EXPECT_TRUE(SetBalance(from.address(), "0x64").ok());
+
+  auto xfer = TransferRoK(from.address(),
+                          "0x1be8e78d765a2e63339fc99a66320db73158a35a", "0x1");
+  EXPECT_FALSE(xfer.ok());
+}
+
+TEST_F(ContractTransactionManagerTest, AccountPersistenceAcrossRestart) {
+  Account from = CreateAccount();
+  Account to = CreateAccount();
+  EXPECT_TRUE(SetBalance(from.address(), "0x2a").ok());  // 42
+
+  // New manager on the same MemoryDB simulates process restart / reload.
+  ContractTransactionManager restarted(&db_);
+
+  Request get_req;
+  Response get_resp;
+  get_req.set_account(from.address());
+  get_req.set_cmd(Request::GETBALANCE);
+  std::unique_ptr<std::string> get_ret =
+      restarted.ExecuteData(ToString(get_req));
+  ASSERT_TRUE(get_ret != nullptr);
+  get_resp.ParseFromString(*get_ret);
+  EXPECT_EQ(get_resp.ret(), 0);
+  EXPECT_EQ(eevm::to_uint256(get_resp.res()), 42);
+
+  // Transfer succeeds only if both accounts were reloaded from persistence.
+  Request xfer_req;
+  Response xfer_resp;
+  xfer_req.set_from_account(from.address());
+  xfer_req.set_to_account(to.address());
+  xfer_req.set_amount("0x1");
+  xfer_req.set_cmd(Request::TRANSFER_ROK);
+  std::unique_ptr<std::string> xfer_ret =
+      restarted.ExecuteData(ToString(xfer_req));
+  ASSERT_TRUE(xfer_ret != nullptr);
+  xfer_resp.ParseFromString(*xfer_ret);
+  EXPECT_EQ(xfer_resp.ret(), 0);
 }
 
 TEST_F(ContractTransactionManagerTest, GetFromKV2) {

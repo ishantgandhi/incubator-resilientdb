@@ -216,8 +216,12 @@ int main(int argc, char** argv) {
     }
 
     auto balance_or = client.GetBalance(address);
+    if (!balance_or.ok()) {
+      printf("get_balance fail\n");
+      return 1;
+    }
     printf("get address %s balance %s\n", address.c_str(),
-           (*balance_or).c_str());
+           balance_or->c_str());
   } else if (cmd == "set_balance") {
     std::string address = GetValue(js, "address");
     std::string balance = GetValue(js, "balance");
@@ -229,7 +233,35 @@ int main(int argc, char** argv) {
     }
     printf("address %s balance %s\n", address.c_str(), balance.c_str());
     auto ret = client.SetBalance(address, balance);
+    if (!ret.ok()) {
+      printf("set_balance fail\n");
+      return 1;
+    }
     printf("set address %s balance %s ret %s\n", address.c_str(),
-           balance.c_str(), (*ret).c_str());
+           balance.c_str(), ret->c_str());
+  } else if (cmd == "transfer_rok") {
+    std::string from_account = GetValue(js, "from_account");
+    std::string to_account = GetValue(js, "to_account");
+    std::string amount = GetValue(js, "amount");
+
+    if (!IsValidAddress(from_account)) {
+      printf("ERROR: Invalid from_account format: %s\n", from_account.c_str());
+      return 1;
+    }
+    if (!IsValidAddress(to_account)) {
+      printf("ERROR: Invalid to_account format: %s\n", to_account.c_str());
+      return 1;
+    }
+    printf("transfer_rok from %s to %s amount %s\n", from_account.c_str(),
+           to_account.c_str(), amount.c_str());
+    auto ret = client.TransferRoK(from_account, to_account, amount);
+    if (!ret.ok()) {
+      printf("transfer_rok fail\n");
+      return 1;
+    }
+    printf("transfer_rok ok ret %s\n", ret->c_str());
+  } else {
+    printf("unknown command: %s\n", cmd.c_str());
+    return 1;
   }
 }
