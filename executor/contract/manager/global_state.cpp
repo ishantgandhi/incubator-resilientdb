@@ -94,6 +94,10 @@ int GlobalState::SetBalance(const eevm::Address& account,
                             const uint256_t& balance) {
   std::string key =
       "contract_balance_" + eevm::to_hex_string(AccountToAddress(account));
+  const auto acc = accounts.find(account); // find in memory
+  if (acc != accounts.cend()) { 
+    acc->second.first.set_balance(balance); // update in memory
+  }
   return storage_->SetValue(key, eevm::to_hex_string(balance));
 }
 
